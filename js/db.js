@@ -48,9 +48,26 @@ window.DB = {
   db: null,
   fileHandle: null,
   savedHandlePending: null,
+  manualImportedFileName: null,
   serverEndpoint: null,
   serverFixedPath: '',
   storageMode: 'indexeddb', // 'server' | 'file_handle' | 'indexeddb'
+
+  // التحقق الإجباري: هل تم اختيار وربط ملف قاعدة البيانات؟
+  isShiftDbReady() {
+    if (this.storageMode === 'server') return true;
+    if (this.fileHandle) return true;
+    // للمتصفحات التي لا تدعم الربط الحي بالملفات (مثل الموبايل أو Firefox)
+    if (!window.showOpenFilePicker && this.manualImportedFileName) return true;
+    return false;
+  },
+
+  getLinkedFileLabel() {
+    if (this.storageMode === 'server') return this.serverFixedPath || 'data/fruit_veg_store.db';
+    if (this.fileHandle) return this.fileHandle.name;
+    if (this.manualImportedFileName) return `${this.manualImportedFileName} (محمّل للجلسة)`;
+    return '';
+  },
   IDB_NAME: 'FruitVegSQLiteModularDB',
   IDB_STORE: 'sqlite_files',
 
@@ -60,6 +77,9 @@ window.DB = {
   },
 
   async init() {
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().catch(() => {});
+    }
     this.SQL = await initSqlJs({
       locateFile: (file) => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${file}`
     });
@@ -228,8 +248,13 @@ window.DB = {
       this.updateDbStatusUI();
       if (window.App) {
         App.toast(`تم تفعيل الربط التلقائي بملف ${this.fileHandle.name}`, 'success');
-        if (App.currentUser) App.refreshAll();
-        else App.populateLoginUsers();
+        if (App.currentUser) {
+          App.reloadCurrentUser();
+          App.applyPermissionsToUI();
+          App.refreshAll();
+        } else {
+          App.populateLoginUsers();
+        }
       }
       return true;
     } catch (e) {
@@ -241,10 +266,14 @@ window.DB = {
   async forgetRememberedFile() {
     this.fileHandle = null;
     this.savedHandlePending = null;
+    this.manualImportedFileName = null;
     if (this.storageMode === 'file_handle') this.storageMode = 'indexeddb';
     await this.deleteHandleFromIndexedDB();
     this.updateDbStatusUI();
-    if (window.App) App.toast('تم إلغاء حفظ مسار الملف المحلي', 'info');
+    if (window.App) {
+      App.toast('تم إلغاء حفظ مسار الملف المحلي', 'info');
+      if (App.currentUser) App.refreshAll();
+    }
   },
 
   ensureSchema() {
@@ -653,7 +682,11 @@ window.DB = {
       this.logAudit('DB', 'DB_LINK_NEW', `تم ربط وحفظ مسار ملف SQLite ثابت: ${handle.name}`);
       await this.persist();
       App.toast(`تم ربط وحفظ مسار الملف ${handle.name} تلقائياً!`, 'success');
-    } catch (e) {}
+      if (window.App && App.currentUser) App.refreshAll();
+      return true;
+    } catch (e) {
+      return false;
+    }
   },
 
   async openExistingFile() {
@@ -675,10 +708,20 @@ window.DB = {
       await this.saveHandleToIndexedDB(handle);
       this.logAudit('DB', 'DB_OPEN_FILE', `تم فتح وحفظ مسار ملف SQLite ثابت: ${file.name}`);
       await this.persist();
-      App.toast('تم تحميل وحفظ مسار قاعدة البيانات بنجاح', 'success');
-      App.refreshAll();
+      App.toast(`تم ربط وتحميل قاعدة البيانات (${file.name}) بنجاح`, 'success');
+      if (window.App) {
+        if (App.currentUser) {
+          App.reloadCurrentUser();
+          App.applyPermissionsToUI();
+          App.refreshAll();
+        } else {
+          App.populateLoginUsers();
+        }
+      }
+      return true;
     } catch (e) {
       if (e.name !== 'AbortError') App.toast('فشل فتح الملف: تأكد أنه ملف SQLite سليم', 'error');
+      return false;
     }
   },
 
@@ -701,10 +744,19 @@ window.DB = {
       const buf = await file.arrayBuffer();
       this.db = new this.SQL.Database(new Uint8Array(buf));
       this.ensureSchema();
-      this.logAudit('DB', 'DB_IMPORT', `تم استيراد قاعدة بيانات من الملف: ${file.name}`);
+      this.manualImportedFileName = file.name;
+      this.logAudit('DB', 'DB_IMPORT', `تم اختيار واستيراد قاعدة بيانات من الملف: ${file.name}`);
       await this.persist();
-      App.toast('تم استيراد قاعدة البيانات وحفظها في المسار الثابت', 'success');
-      App.refreshAll();
+      App.toast(`تم تحميل قاعدة البيانات (${file.name}) بنجاح`, 'success');
+      if (window.App) {
+        if (App.currentUser) {
+          App.reloadCurrentUser();
+          App.applyPermissionsToUI();
+          App.refreshAll();
+        } else {
+          App.populateLoginUsers();
+        }
+      }
     } catch (err) {
       App.toast('ملف SQLite غير صالح', 'error');
     }

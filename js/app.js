@@ -83,8 +83,11 @@ window.App = {
 
   reloadCurrentUser() {
     if (!this.currentUser) return;
-    const u = DB.get('SELECT * FROM users WHERE id = ?', [this.currentUser.id]);
-    if (u) {
+    let u = DB.get('SELECT * FROM users WHERE id = ?', [this.currentUser.id]);
+    if (!u) {
+      u = DB.get('SELECT * FROM users WHERE name = ?', [this.currentUser.name]);
+    }
+    if (u && u.active) {
       this.currentUser = { ...u, perms: JSON.parse(u.permissions_json || '[]') };
       document.getElementById('currentUserBadge').textContent = `👤 ${u.name}`;
     }

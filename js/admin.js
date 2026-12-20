@@ -74,16 +74,62 @@ window.AdminModule = {
     const openShift = App.getOpenShift();
     const card = document.getElementById('shiftControlCard');
 
+    const dbReady = DB.isShiftDbReady();
+    const linkedLabel = DB.getLinkedFileLabel();
+    const supportsLivePicker = !!window.showOpenFilePicker;
+
     if (!openShift) {
+      let step1Html = '';
+      if (dbReady) {
+        step1Html = `
+          <div class="shift-step-box ready">
+            <div class="shift-step-title">✅ الخطوة 1 (مكتملة): تم ربط ملف قاعدة البيانات</div>
+            <div class="shift-step-meta">الملف النشط: <code dir="ltr">${App.esc(linkedLabel)}</code></div>
+            ${DB.storageMode !== 'server' && supportsLivePicker ? `
+              <div class="shift-db-actions mt-8">
+                <button type="button" class="btn btn-xs btn-outline" onclick="DB.openExistingFile()">📂 تغيير ملف قاعدة البيانات (.db)</button>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      } else {
+        step1Html = `
+          <div class="shift-step-box locked">
+            <div class="shift-step-title">🔒 الخطوة 1 (إجباري): اختر ملف قاعدة البيانات (.db) قبل فتح اليومية</div>
+            <p class="muted">لا يمكن فتح اليومية إلا بعد اختيار وربط ملف قاعدة بيانات SQLite لضمان حفظ جميع الفواتير والحسابات عليه مباشرة.</p>
+            <div class="shift-db-actions mt-8">
+              ${DB.savedHandlePending ? `
+                <button type="button" class="btn btn-warning btn-block" onclick="DB.reconnectRememberedFile()">
+                  🔗 تأكيد وربط الملف المحفوظ (${App.esc(DB.savedHandlePending.name)})
+                </button>
+              ` : ''}
+              ${supportsLivePicker ? `
+                <button type="button" class="btn btn-primary" onclick="DB.openExistingFile()">📂 اختيار ملف قاعدة بيانات موجود (.db)</button>
+                <button type="button" class="btn btn-outline" onclick="DB.linkNewFile()">💾 إنشاء ملف قاعدة بيانات جديد (.db)</button>
+              ` : `
+                <label class="btn btn-primary file-btn-label">
+                  📂 اختيار ملف قاعدة البيانات (.db)
+                  <input type="file" accept=".db,.sqlite,.sqlite3" hidden onchange="AdminModule.handleShiftManualDbFile(this)" />
+                </label>
+                <small class="muted">ملاحظة: للربط التلقائي الحي والكتابة المباشرة على الهارد يُنصح بمتصفح Chrome أو Edge على الكمبيوتر.</small>
+              `}
+            </div>
+          </div>
+        `;
+      }
+
       card.innerHTML = `
         <h3>🔓 فتح يومية / وردية جديدة</h3>
-        <p class="muted mb-12">لا يمكن تنفيذ مبيعات أو مرتجعات قبل فتح اليومية وتسجيل رصيد بداية الدرج.</p>
-        <div class="stack-form">
+        <p class="muted mb-12">لا يمكن تنفيذ مبيعات أو مرتجعات قبل ربط ملف قاعدة البيانات وفتح اليومية برصيد بداية الدرج.</p>
+        ${step1Html}
+        <div class="stack-form mt-12 ${dbReady ? '' : 'step-disabled'}">
           <div class="form-group">
-            <label>رصيد بداية الدرج (الفكة / العهدة الافتتاحية بالجنيه)</label>
-            <input type="number" id="openShiftCashInput" class="input-lg" value="500" min="0" step="10" />
+            <label>الخطوة 2: رصيد بداية الدرج (الفكة / العهدة الافتتاحية بالجنيه)</label>
+            <input type="number" id="openShiftCashInput" class="input-lg" value="500" min="0" step="10" ${dbReady ? '' : 'disabled'} />
           </div>
-          <button class="btn btn-primary btn-lg" onclick="AdminModule.openShift()">✅ فتح اليومية الآن</button>
+          <button class="btn ${dbReady ? 'btn-primary' : 'btn-outline'} btn-lg" onclick="AdminModule.openShift()" ${dbReady ? '' : 'disabled'}>
+            ${dbReady ? '✅ فتح اليومية الآن' : '🔒 اختر ملف قاعدة البيانات أولاً لفتح اليومية'}
+          </button>
         </div>
       `;
     } else {
@@ -91,10 +137,20 @@ window.AdminModule = {
       const returnsSum = DB.get('SELECT COALESCE(SUM(total_refund), 0) AS r FROM returns WHERE shift_id = ?', [openShift.id]);
       const expSum = DB.get('SELECT COALESCE(SUM(amount), 0) AS e FROM expenses WHERE shift_id = ?', [openShift.id]);
       const expected = Number((Number(openShift.opening_cash) + Number(salesSum.s) - Number(returnsSum.r) - Number(expSum.e)).toFixed(2));
+      const openDbWarn = !dbReady ? `
+        <div class="shift-step-box locked mb-12">
+          <div class="shift-step-title">⚠️ تنبيه: ملف قاعدة البيانات غير مربوط حالياً للكتابة المباشرة</div>
+          <div class="shift-db-actions mt-8">
+            ${DB.savedHandlePending ? `<button type="button" class="btn btn-sm btn-warning" onclick="DB.reconnectRememberedFile()">🔗 إعادة ربط (${App.esc(DB.savedHandlePending.name)})</button>` : ''}
+            ${supportsLivePicker ? `<button type="button" class="btn btn-sm btn-primary" onclick="DB.openExistingFile()">📂 اختيار ملف (.db)</button>` : ''}
+          </div>
+        </div>
+      ` : `<div class="muted mb-12">🗄️ قاعدة البيانات المربوطة: <b dir="ltr">${App.esc(linkedLabel)}</b></div>`;
 
       card.innerHTML = `
         <h3>🟢 الوردية الحالية مفتوحة (#${openShift.id})</h3>
         <p class="muted mb-12">فُتحت في: ${App.formatDateTime12(openShift.opened_at)} بواسطة ${App.esc(openShift.opened_by)}</p>
+        ${openDbWarn}
         <div class="kpi-grid" style="grid-template-columns:1fr 1fr;">
           <div class="kpi-card info"><div class="kpi-label">بداية الدرج</div><div class="kpi-value">${Number(openShift.opening_cash).toFixed(2)} ج</div></div>
           <div class="kpi-card"><div class="kpi-label">المبيعات (${salesSum.c} فاتورة)</div><div class="kpi-value">${Number(salesSum.s).toFixed(2)} ج</div></div>
@@ -148,8 +204,20 @@ window.AdminModule = {
       : '<tr><td colspan="10" class="text-center muted">لا توجد يوميات مغلقة بعد</td></tr>';
   },
 
+  async handleShiftManualDbFile(inputEl) {
+    const file = inputEl.files && inputEl.files[0];
+    inputEl.value = '';
+    if (!file) return;
+    await DB.importDbFromInput(file);
+  },
+
   async openShift() {
     if (!App.hasPerm('shift_manage')) return App.toast('لا تملك صلاحية فتح اليومية', 'error');
+    if (!DB.isShiftDbReady()) {
+      App.toast('❌ إجباري: يجب اختيار وربط ملف قاعدة البيانات (.db) أولاً قبل فتح اليومية!', 'error');
+      this.renderShiftTab();
+      return;
+    }
     const openingCash = parseFloat(document.getElementById('openShiftCashInput').value) || 0;
     DB.run(
       `INSERT INTO shifts (opened_at, opened_by, opening_cash, status) VALUES (?, ?, ?, 'open')`,

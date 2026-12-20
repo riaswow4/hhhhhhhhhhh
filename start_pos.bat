@@ -11,7 +11,7 @@ if %errorlevel%==0 (
         py server.py
     ) else (
         echo [تنبيه] بايثون غير مثبت على هذا الجهاز.
-        echo سيتم فتح النظام مباشرة في المتصفح مع خاصية تذكّر مسار ملف SQLite...
+        echo سيتم فتح النظام مباشرة في المتصفح...
         start "" "%~dp0index.html"
         pause
     )
